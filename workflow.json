@@ -1,0 +1,243 @@
+{
+  "name": "Invoice Reminder Workflow",
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/London"
+  },
+  "nodes": [
+    {
+      "id": "n1",
+      "name": "Daily 9am Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [200, 400],
+      "parameters": {
+        "rule": {
+          "interval": [{"triggerAtHour": 9}]
+        }
+      }
+    },
+    {
+      "id": "n2",
+      "name": "⚙️ CONFIG — Edit This",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [420, 400],
+      "notes": "Edit business_name and business_email here. Connect your Google Sheet in the nodes below.",
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {"id": "cfg1", "name": "business_name", "value": "Your Business Name", "type": "string"},
+            {"id": "cfg2", "name": "business_email", "value": "you@yourbusiness.com", "type": "string"}
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n3",
+      "name": "Get Invoice Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [640, 400],
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "Select your invoice spreadsheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n4",
+      "name": "Filter & Classify Invoices",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [860, 400],
+      "parameters": {
+        "jsCode": "// ============================================================\n// REMINDER TIMING — adjust if needed\n// ============================================================\nconst CONFIG = {\n  due_soon_days: 3,\n  min_days_between_reminders: 3\n};\n// ============================================================\n\n// Fuzzy field accessor — finds column by case-insensitive trimmed name.\n// Handles invisible characters that Google Sheets sometimes puts in headers.\nfunction f(obj, name) {\n  if (obj[name] !== undefined) return obj[name];\n  const norm = name.toLowerCase().trim();\n  const key = Object.keys(obj).find(k => k.toLowerCase().trim() === norm);\n  return key !== undefined ? obj[key] : undefined;\n}\n\nconst msPerDay = 1000 * 60 * 60 * 24;\nconst results = [];\nconst todayUTC = new Date();\ntodayUTC.setUTCHours(0, 0, 0, 0);\n\nfor (let i = 0; i < items.length; i++) {\n  const item = items[i].json;\n\n  const status = String(f(item, 'Status') || '').trim().toLowerCase();\n  if (status !== 'unpaid') continue;\n\n  const clientEmail = String(f(item, 'Client Email') || '').trim();\n  const dueDateStr = String(f(item, 'Due Date') || '').trim();\n  if (!clientEmail || !dueDateStr) continue;\n\n  const dueDate = new Date(dueDateStr);\n  if (isNaN(dueDate.getTime())) continue;\n  dueDate.setUTCHours(0, 0, 0, 0);\n\n  const daysUntilDue = Math.floor((dueDate - todayUTC) / msPerDay);\n\n  const lastReminder = f(item, 'Last Reminder Sent');\n  if (lastReminder) {\n    const last = new Date(String(lastReminder));\n    if (!isNaN(last.getTime())) {\n      last.setUTCHours(0, 0, 0, 0);\n      const daysSince = Math.floor((todayUTC - last) / msPerDay);\n      if (daysSince < CONFIG.min_days_between_reminders) continue;\n    }\n  }\n\n  let reminderType = null;\n  if (daysUntilDue > 0 && daysUntilDue <= CONFIG.due_soon_days) {\n    reminderType = 'due_soon';\n  } else if (daysUntilDue <= 0 && daysUntilDue > -8) {\n    reminderType = 'overdue_1';\n  } else if (daysUntilDue <= -8 && daysUntilDue > -15) {\n    reminderType = 'overdue_2';\n  } else if (daysUntilDue <= -15) {\n    reminderType = 'overdue_3';\n  }\n\n  if (!reminderType) continue;\n\n  results.push({\n    json: {\n      client_name: String(f(item, 'Client Name') || '').trim(),\n      client_email: clientEmail,\n      invoice_number: String(f(item, 'Invoice No') || '').trim(),\n      amount: f(item, 'Amount') || '',\n      due_date: dueDateStr,\n      reminder_type: reminderType,\n      days_until_due: daysUntilDue,\n      days_overdue: daysUntilDue <= 0 ? Math.abs(daysUntilDue) : 0,\n      reminder_count: (parseInt(String(f(item, 'Reminder Count') || '0')) || 0) + 1,\n      row_number: i + 2\n    }\n  });\n}\n\nreturn results;"
+      }
+    },
+    {
+      "id": "n5",
+      "name": "Route by Reminder Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [1080, 400],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 1},
+                "conditions": [{"leftValue": "={{ $json.reminder_type }}", "operator": {"operation": "equals", "type": "string"}, "rightValue": "due_soon", "id": "r1"}],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Due Soon"
+            },
+            {
+              "conditions": {
+                "options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 1},
+                "conditions": [{"leftValue": "={{ $json.reminder_type }}", "operator": {"operation": "equals", "type": "string"}, "rightValue": "overdue_1", "id": "r2"}],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "1st Reminder"
+            },
+            {
+              "conditions": {
+                "options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 1},
+                "conditions": [{"leftValue": "={{ $json.reminder_type }}", "operator": {"operation": "equals", "type": "string"}, "rightValue": "overdue_2", "id": "r3"}],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "2nd Reminder"
+            },
+            {
+              "conditions": {
+                "options": {"caseSensitive": true, "leftValue": "", "typeValidation": "strict", "version": 1},
+                "conditions": [{"leftValue": "={{ $json.reminder_type }}", "operator": {"operation": "equals", "type": "string"}, "rightValue": "overdue_3", "id": "r4"}],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Final Notice"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "n6",
+      "name": "Send Due Soon Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1300, 160],
+      "parameters": {
+        "sendTo": "={{ $json.client_email }}",
+        "subject": "={{ 'Reminder: Invoice ' + $json.invoice_number + ' due in ' + $json.days_until_due + ' days' }}",
+        "message": "={{ '<p>Hi ' + $json.client_name + ',</p><p>Just a friendly heads-up that invoice <strong>' + $json.invoice_number + '</strong> for <strong>£' + $json.amount + '</strong> is due on <strong>' + $json.due_date + '</strong>.</p><p>If you have already arranged payment, please ignore this message.</p><p>Thanks,<br>' + $(\"⚙️ CONFIG — Edit This\").first().json.business_name + '</p>' }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "n7",
+      "name": "Send 1st Overdue Reminder",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1300, 320],
+      "parameters": {
+        "sendTo": "={{ $json.client_email }}",
+        "subject": "={{ 'Invoice ' + $json.invoice_number + ' — Payment Due' }}",
+        "message": "={{ '<p>Hi ' + $json.client_name + ',</p><p>I wanted to follow up on invoice <strong>' + $json.invoice_number + '</strong> for <strong>£' + $json.amount + '</strong>, which was due on <strong>' + $json.due_date + '</strong>.</p><p>If payment has already been sent, please disregard this. If you have any questions, feel free to reply.</p><p>Thanks,<br>' + $(\"⚙️ CONFIG — Edit This\").first().json.business_name + '</p>' }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "n8",
+      "name": "Send 2nd Overdue Reminder",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1300, 480],
+      "parameters": {
+        "sendTo": "={{ $json.client_email }}",
+        "subject": "={{ 'Second Reminder: Invoice ' + $json.invoice_number + ' — ' + $json.days_overdue + ' Days Overdue' }}",
+        "message": "={{ '<p>Hi ' + $json.client_name + ',</p><p>This is a second reminder that invoice <strong>' + $json.invoice_number + '</strong> for <strong>£' + $json.amount + '</strong> is now <strong>' + $json.days_overdue + ' days overdue</strong>.</p><p>Please arrange payment at your earliest convenience, or reply if there is an issue I can help with.</p><p>Thanks,<br>' + $(\"⚙️ CONFIG — Edit This\").first().json.business_name + '</p>' }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "n9",
+      "name": "Send Final Notice",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1300, 640],
+      "parameters": {
+        "sendTo": "={{ $json.client_email }}",
+        "subject": "={{ 'FINAL NOTICE: Invoice ' + $json.invoice_number + ' — Immediate Payment Required' }}",
+        "message": "={{ '<p>Hi ' + $json.client_name + ',</p><p>This is a final notice regarding invoice <strong>' + $json.invoice_number + '</strong> for <strong>£' + $json.amount + '</strong>, which is now <strong>' + $json.days_overdue + ' days overdue</strong>.</p><p>Please arrange payment immediately or contact me urgently to resolve this matter.</p><p>Regards,<br>' + $(\"⚙️ CONFIG — Edit This\").first().json.business_name + '</p>' }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "n10",
+      "name": "Update Invoice Row",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [1540, 400],
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "",
+          "mode": "list",
+          "cachedResultName": "Select your invoice spreadsheet"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Invoice No": "={{ $('Filter & Classify Invoices').item.json.invoice_number }}",
+            "Last Reminder Sent": "={{ $now.format('yyyy-MM-dd') }}",
+            "Reminder Count": "={{ $('Filter & Classify Invoices').item.json.reminder_count }}"
+          },
+          "matchingColumns": ["Invoice No"],
+          "schema": [
+            {"id": "Invoice No", "displayName": "Invoice No", "required": false, "defaultMatch": true, "canBeUsedToMatch": true},
+            {"id": "Last Reminder Sent", "displayName": "Last Reminder Sent", "required": false, "defaultMatch": false, "canBeUsedToMatch": false},
+            {"id": "Reminder Count", "displayName": "Reminder Count", "required": false, "defaultMatch": false, "canBeUsedToMatch": false}
+          ]
+        },
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Daily 9am Trigger": {
+      "main": [[{"node": "⚙️ CONFIG — Edit This", "type": "main", "index": 0}]]
+    },
+    "⚙️ CONFIG — Edit This": {
+      "main": [[{"node": "Get Invoice Sheet", "type": "main", "index": 0}]]
+    },
+    "Get Invoice Sheet": {
+      "main": [[{"node": "Filter & Classify Invoices", "type": "main", "index": 0}]]
+    },
+    "Filter & Classify Invoices": {
+      "main": [[{"node": "Route by Reminder Type", "type": "main", "index": 0}]]
+    },
+    "Route by Reminder Type": {
+      "main": [
+        [{"node": "Send Due Soon Email", "type": "main", "index": 0}],
+        [{"node": "Send 1st Overdue Reminder", "type": "main", "index": 0}],
+        [{"node": "Send 2nd Overdue Reminder", "type": "main", "index": 0}],
+        [{"node": "Send Final Notice", "type": "main", "index": 0}]
+      ]
+    },
+    "Send Due Soon Email": {
+      "main": [[{"node": "Update Invoice Row", "type": "main", "index": 0}]]
+    },
+    "Send 1st Overdue Reminder": {
+      "main": [[{"node": "Update Invoice Row", "type": "main", "index": 0}]]
+    },
+    "Send 2nd Overdue Reminder": {
+      "main": [[{"node": "Update Invoice Row", "type": "main", "index": 0}]]
+    },
+    "Send Final Notice": {
+      "main": [[{"node": "Update Invoice Row", "type": "main", "index": 0}]]
+    }
+  }
+}
